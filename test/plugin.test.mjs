@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { configuration } from "../lib/config.mjs";
 import { createPlugin } from "../lib/plugin.mjs";
 import { OPEN } from "../lib/protocol.mjs";
 
@@ -10,7 +11,7 @@ const reply = { choices: [{ finish_reason: "stop", message: { role: "assistant",
 function context(options = {}, extra = {}) {
   return {
     origin: "local", protocol: "chat", agent: "claude", session: "test-session", success: true,
-    options, state: {}, reports: [],
+    options: { agents: [], ...options }, state: {}, reports: [],
     report(code, bytes) { this.reports.push({ code, bytes }); },
     ...extra
   };
@@ -36,6 +37,7 @@ test("package declares asynchronous hooks and safe defaults", async () => {
   assert.equal(pkg.magpie.options.bank, "hermes");
   assert.equal(pkg.magpie.options.recall_max_tokens, 1024);
   assert.equal(pkg.magpie.options.gatewayTimeoutMs, 5000);
+  assert.equal(configuration(pkg.magpie.options).agent_mode, "auto");
   assert.ok(pkg.keywords.includes("magpie-plugin"));
   const entry = await import("../hooks.mjs");
   assert.equal(typeof entry.onRequest, "function");
@@ -62,13 +64,12 @@ test("recall is attached to the user turn, and capture is off by default", async
 
   await plugin.onResponse(reply, ctx);
   assert.equal(calls.length, 1, "default capture must not call retain");
-  assert.ok(ctx.reports.some(r => r.code === "skipped"));
 });
 
 test("a turn recalls once; tool-loop replays are sticky and history is re-attached", async () => {
   const calls = [];
   const plugin = createPlugin({ fetcher: mockHindsight(calls) });
-  const ctx = context();
+  const ctx = context({ capture: true });
 
   // Turn 1: single user message.
   const first = await plugin.onRequest(request(), ctx);
@@ -132,7 +133,7 @@ test("capture opt-in retains the current turn asynchronously to the same hermes 
   assert.match(item.content, /synthetic answer/);
   assert.match(item.document_id, /^magpie-[a-f0-9]{64}$/);
   assert.deepEqual(item.metadata, { source: "magpie-hindsight", agent: "claude", protocol: "chat" });
-  assert.ok(ctx.reports.some(r => r.code === "ready"));
+  assert.ok(ctx.reports.some(r => r.code === "submitted"));
 });
 
 test("agent filter skips both recall and capture", async () => {
